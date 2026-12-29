@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="hi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SK Mani</title>
+<style>
+body{margin:0;background:#0F3D33;color:#14231F;font-family:system-ui,sans-serif}
+main{max-width:430px;margin:0 auto;min-height:100vh;display:flex;flex-direction:column;background:#FFF8E7}
+header{background:#0F3D33;color:#FFF8E7;padding:32px 20px;text-align:center}
+h1{margin:0;font-size:36px}h1 span{color:#F5B82E}
+section{flex:1;padding:24px;text-align:center}
+button{width:100%;min-height:52px;border:0;border-radius:14px;background:#F5B82E;font-size:17px;font-weight:600;margin-top:12px}
+img{width:80px;height:80px;border-radius:50%}
+p{overflow-wrap:anywhere}
+nav{display:flex;border-top:1px solid #E8DDC0;background:#fff}
+nav button{flex:1;background:none;margin:0;border-radius:0;font-size:13px}
+nav button[aria-current="page"]{background:#FFE9B0}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<header><h1>SK <span>Mani</span></h1><p id="hello">काम करो, कॉइन जोड़ो</p></header>
+<section id="login">
+  <button id="google" disabled>Google से जारी रखें</button>
+  <p id="msg" role="status">लोड हो रहा है…</p>
+</section>
+<section id="home" hidden>
+  <div id="t0"><h2>कमाएँ</h2><button id="check" disabled>आज का चेक-इन (+5)</button><button id="spin" disabled>लकी स्पिन (5–20)</button><p id="info" role="status">कॉइन लोड हो रहे हैं…</p><p>ऐप डाउनलोड जल्द आ रहा है।</p></div>
+  <div id="t1" hidden><h2>काम</h2><p>जल्द आ रहा है।</p></div>
+  <div id="t2" hidden><h2>वॉलेट</h2><p id="balance">0 कॉइन</p><p>1050 कॉइन = ₹10. निकासी अभी चालू नहीं है।</p><h3>हिस्ट्री</h3><div id="history"></div></div>
+  <div id="t3" hidden><h2>रेफ़र</h2><p>जल्द आ रहा है।</p></div>
+  <div id="t4" hidden><h2>प्रोफ़ाइल</h2><img id="photo" alt="आपकी फ़ोटो" referrerpolicy="no-referrer"><p id="name"></p><p id="email"></p><p id="uid"></p><button id="out">लॉगआउट</button></div>
+</section>
+<nav id="nav" hidden><button aria-current="page">कमाएँ</button><button>काम</button><button>वॉलेट</button><button>रेफ़र</button><button>प्रोफ़ाइल</button></nav>
+</main>
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import { getAuth, GoogleAuthProvider, signInWithPopup, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import { getFirestore, doc, onSnapshot, setDoc, getDoc, runTransaction, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+const app = initializeApp({
+  apiKey: "AIzaSyC_jw9LyJB27XFApVfKieo7sFg_tCBFZAU",
+  authDomain: "sk-mani-e0652.firebaseapp.com",
+  projectId: "sk-mani-e0652",
+  storageBucket: "sk-mani-e0652.firebasestorage.app",
+  messagingSenderId: "91574687648",
+  appId: "1:91574687648:web:89d9c71ad07263ff4576c5"
+});
+const auth = getAuth(app);
+const db = getFirestore(app);
+const $ = (id) => document.getElementById(id);
+const tabs = [...$('nav').children];
+function show(n) {
+  tabs.forEach((b, i) => { $('t' + i).hidden = i !== n; i === n ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'); });
+}
+tabs.forEach((b, i) => b.onclick = () => show(i));
+$('google').onclick = async () => {
+  $('msg').textContent = '';
+  try { await signInWithPopup(auth, new GoogleAuthProvider()); }
+  catch (e) { $('msg').textContent = 'लॉगिन नहीं हुआ: ' + e.code; }
+};
+$('out').onclick = () => signOut(auth);
+const DAY = 86400000;
+let data = null, stop = null, busy = false;
+const ready = (t) => !t || Date.now() - t.toMillis() > DAY;
+function draw() {
+  const coins = data ? data.coins : 0;
+  $('balance').textContent = coins + ' कॉइन';
+  $('check').disabled = busy || !data || !ready(data.check);
+  $('spin').disabled = busy || !data || !ready(data.spin);
+  $('history').replaceChildren(...[...(data?.history || [])].reverse().slice(0, 50).map((h) => {
+    const p = document.createElement('p');
+    p.textContent = (h[0] === 'c' ? 'चेक-इन' : 'स्पिन') + ' +' + h.slice(1);
+    return p;
+  }));
+  if (data) $('info').textContent = 'आपके कॉइन: ' + coins;
+}
+async function earn(field, amount) {
+  busy = true; draw();
+  try {
+    const ref = doc(db, 'users', auth.currentUser.uid);
+    await runTransaction(db, async (tx) => {
+      const old = (await tx.get(ref)).data();
+      tx.update(ref, { coins: old.coins + amount, [field]: serverTimestamp(), history: [...old.history, field[0] + amount] });
+    });
+    busy = false; draw();
+    $('info').textContent = '+' + amount + ' कॉइन मिले!';
+  } catch (e) {
+    busy = false; draw();
+    $('info').textContent = 'कॉइन नहीं जुड़े: ' + e.code;
+  }
+}
+$('check').onclick = () => earn('check', 5);
+$('spin').onclick = () => earn('spin', [5, 8, 10, 12, 15, 20][Math.floor(Math.random() * 6)]);
+async function watch(u) {
+  const ref = doc(db, 'users', u.uid);
+  try {
+    if (!(await getDoc(ref)).exists()) await setDoc(ref, { coins: 0, history: [] });
+    if (auth.currentUser?.uid !== u.uid) return;
+    stop = onSnapshot(ref, { includeMetadataChanges: true }, (snap) => {
+      if (snap.metadata.hasPendingWrites || !snap.exists()) return;
+      data = snap.data(); draw();
+    }, (e) => { $('info').textContent = 'डेटा नहीं मिला: ' + e.code; });
+  } catch (e) { $('info').textContent = 'डेटा नहीं मिला: ' + e.code; }
+}
+onAuthStateChanged(auth, (u) => {
+  if (stop) stop();
+  stop = null; data = null; draw();
+  $('info').textContent = 'कॉइन लोड हो रहे हैं…';
+  if (u) watch(u);
+  $('login').hidden = !!u;
+  $('home').hidden = $('nav').hidden = !u;
+  $('google').disabled = false;
+  $('msg').textContent = '';
+  $('hello').textContent = u ? 'नमस्ते, ' + (u.displayName || 'दोस्त') : 'काम करो, कॉइन जोड़ो';
+  if (!u) return;
+  show(0);
+  $('name').textContent = u.displayName || '';
+  $('email').textContent = u.email || '';
+  $('uid').textContent = 'ID: ' + u.uid;
+  $('photo').hidden = !u.photoURL;
+  if (u.photoURL) $('photo').src = u.photoURL;
+});
+</script>
+</body>
+</html>
